@@ -1,0 +1,93 @@
+{
+  "name": "Doc Summarize with Claude Sonnet",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "summarize",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-summarize",
+      "name": "Webhook: Summarize Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [240, 300],
+      "webhookId": "summarize"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.body.url }}",
+        "options": { "response": { "response": { "responseFormat": "text" } } }
+      },
+      "id": "fetch-doc",
+      "name": "Fetch Document",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $credentials.anthropicApi.apiKey }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-20250514\",\n  \"max_tokens\": 1024,\n  \"system\": \"You are a precise summarizer. Output 5 bullet points capturing the key claims, then a single TL;DR sentence. No filler.\",\n  \"messages\": [{\"role\":\"user\",\"content\": {{ JSON.stringify($('Fetch Document').item.json.data || $('Fetch Document').item.json) }} }]\n}",
+        "options": {}
+      },
+      "id": "claude-summarize",
+      "name": "Claude Sonnet 4: Summarize",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            { "name": "summary", "value": "={{ $json.content[0].text }}" },
+            { "name": "input_tokens", "value": "={{ $json.usage.input_tokens }}" },
+            { "name": "output_tokens", "value": "={{ $json.usage.output_tokens }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "extract-summary",
+      "name": "Extract Summary",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Webhook: Summarize Request').item.json.body.callback_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"summary\": {{ JSON.stringify($json.summary) }},\n  \"tokens\": { \"input\": {{ $json.input_tokens }}, \"output\": {{ $json.output_tokens }} }\n}"
+      },
+      "id": "post-callback",
+      "name": "POST to Callback URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 300]
+    }
+  ],
+  "connections": {
+    "Webhook: Summarize Request": { "main": [[{ "node": "Fetch Document", "type": "main", "index": 0 }]] },
+    "Fetch Document": { "main": [[{ "node": "Claude Sonnet 4: Summarize", "type": "main", "index": 0 }]] },
+    "Claude Sonnet 4: Summarize": { "main": [[{ "node": "Extract Summary", "type": "main", "index": 0 }]] },
+    "Extract Summary": { "main": [[{ "node": "POST to Callback URL", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "meta": { "templateCredsSetupCompleted": false }
+}

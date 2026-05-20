@@ -1,0 +1,118 @@
+{
+  "name": "Email → Claude Classifier → Label + Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "format": "simple",
+        "options": {}
+      },
+      "id": "imap-trigger",
+      "name": "IMAP: New Email",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "credentials": { "imap": { "id": "REPLACE", "name": "IMAP" } }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $credentials.anthropicApi.apiKey }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-20250514\",\n  \"max_tokens\": 256,\n  \"system\": \"Classify the email. Return ONLY a JSON object with these fields:\\n- priority: 'urgent' | 'normal' | 'low'\\n- intent: 'sales_lead' | 'support_request' | 'newsletter' | 'spam' | 'personal' | 'billing' | 'other'\\n- reasoning: one sentence\\n- suggested_label: short label string\\nNo prose outside JSON.\",\n  \"messages\": [{\"role\":\"user\",\"content\":\"Subject: {{ $json.subject }}\\nFrom: {{ $json.from }}\\n\\n{{ $json.text.substring(0, 4000) }}\"}]\n}",
+        "options": {}
+      },
+      "id": "claude-classify",
+      "name": "Claude: Classify Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = JSON.parse($input.first().json.content[0].text);\nconst email = $('IMAP: New Email').item.json;\nreturn [{ json: { ...email, classification: out } }];"
+      },
+      "id": "merge",
+      "name": "Merge Email + Classification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "resource": "label",
+        "operation": "create",
+        "name": "=AI/{{ $json.classification.suggested_label }}"
+      },
+      "id": "gmail-label-create",
+      "name": "Gmail: Ensure Label",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [900, 220],
+      "credentials": { "gmailOAuth2": { "id": "REPLACE", "name": "Gmail" } },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $('IMAP: New Email').item.json.messageId }}",
+        "labelIds": ["={{ $json.id }}"]
+      },
+      "id": "gmail-label-apply",
+      "name": "Gmail: Apply Label",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1120, 220],
+      "credentials": { "gmailOAuth2": { "id": "REPLACE", "name": "Gmail" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            { "value1": "={{ $('Merge Email + Classification').item.json.classification.priority }}", "value2": "urgent" }
+          ]
+        }
+      },
+      "id": "if-urgent",
+      "name": "If urgent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [900, 380]
+    },
+    {
+      "parameters": {
+        "channel": "#inbox-urgent",
+        "text": "=:rotating_light: *URGENT email*\n*From:* {{ $('Merge Email + Classification').item.json.from }}\n*Subject:* {{ $('Merge Email + Classification').item.json.subject }}\n*Intent:* {{ $('Merge Email + Classification').item.json.classification.intent }}\n*Why urgent:* {{ $('Merge Email + Classification').item.json.classification.reasoning }}"
+      },
+      "id": "slack-urgent",
+      "name": "Slack: Urgent Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1120, 380],
+      "credentials": { "slackOAuth2Api": { "id": "REPLACE", "name": "Slack" } }
+    }
+  ],
+  "connections": {
+    "IMAP: New Email": { "main": [[{ "node": "Claude: Classify Email", "type": "main", "index": 0 }]] },
+    "Claude: Classify Email": { "main": [[{ "node": "Merge Email + Classification", "type": "main", "index": 0 }]] },
+    "Merge Email + Classification": {
+      "main": [[
+        { "node": "Gmail: Ensure Label", "type": "main", "index": 0 },
+        { "node": "If urgent", "type": "main", "index": 0 }
+      ]]
+    },
+    "Gmail: Ensure Label": { "main": [[{ "node": "Gmail: Apply Label", "type": "main", "index": 0 }]] },
+    "If urgent": { "main": [[{ "node": "Slack: Urgent Alert", "type": "main", "index": 0 }], []] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "meta": { "templateCredsSetupCompleted": false }
+}

@@ -1,0 +1,77 @@
+{
+  "name": "Slack Bookmark → Notion Page",
+  "nodes": [
+    {
+      "parameters": {
+        "trigger": ["bookmark_added"],
+        "options": {}
+      },
+      "id": "slack-trigger",
+      "name": "Slack: Bookmark Added",
+      "type": "n8n-nodes-base.slackTrigger",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "credentials": { "slackOAuth2Api": { "id": "REPLACE", "name": "Slack" } }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "get",
+        "channel": "={{ $json.event.channel }}",
+        "ts": "={{ $json.event.message_ts }}"
+      },
+      "id": "slack-fetch-message",
+      "name": "Slack: Fetch Full Message",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [460, 300],
+      "credentials": { "slackOAuth2Api": { "id": "REPLACE", "name": "Slack" } }
+    },
+    {
+      "parameters": {
+        "resource": "user",
+        "operation": "info",
+        "user": "={{ $json.user }}"
+      },
+      "id": "slack-fetch-author",
+      "name": "Slack: Author Info",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [680, 300],
+      "credentials": { "slackOAuth2Api": { "id": "REPLACE", "name": "Slack" } }
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "databaseId": { "__rl": true, "value": "REPLACE_NOTION_DATABASE_ID", "mode": "id" },
+        "title": "=Slack: {{ $('Slack: Fetch Full Message').item.json.text.substring(0, 60) }}",
+        "propertiesUi": {
+          "propertyValues": [
+            { "key": "Author|select", "selectValue": "={{ $('Slack: Author Info').item.json.real_name }}" },
+            { "key": "Channel|rich_text", "textContent": "={{ $('Slack: Bookmark Added').item.json.event.channel }}" },
+            { "key": "Slack URL|url", "urlValue": "=https://yourworkspace.slack.com/archives/{{ $('Slack: Bookmark Added').item.json.event.channel }}/p{{ $('Slack: Bookmark Added').item.json.event.message_ts.replace('.','') }}" }
+          ]
+        },
+        "blockUi": {
+          "blockValues": [
+            { "type": "paragraph", "textContent": "={{ $('Slack: Fetch Full Message').item.json.text }}" }
+          ]
+        }
+      },
+      "id": "notion-create",
+      "name": "Notion: Create Page",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [900, 300],
+      "credentials": { "notionApi": { "id": "REPLACE", "name": "Notion" } }
+    }
+  ],
+  "connections": {
+    "Slack: Bookmark Added": { "main": [[{ "node": "Slack: Fetch Full Message", "type": "main", "index": 0 }]] },
+    "Slack: Fetch Full Message": { "main": [[{ "node": "Slack: Author Info", "type": "main", "index": 0 }]] },
+    "Slack: Author Info": { "main": [[{ "node": "Notion: Create Page", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "meta": { "templateCredsSetupCompleted": false }
+}

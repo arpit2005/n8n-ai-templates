@@ -1,0 +1,119 @@
+{
+  "name": "Daily Scrape → Claude Extract → Sheet",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 9 * * *" }] }
+      },
+      "id": "cron-daily",
+      "name": "Daily 9am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            { "name": "urls", "value": "=[\n  \"https://news.ycombinator.com\",\n  \"https://www.indiehackers.com/featured\"\n]" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-urls",
+      "name": "URL List (edit me)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const urls = JSON.parse($input.first().json.urls);\nreturn urls.map(u => ({ json: { url: u } }));"
+      },
+      "id": "split-urls",
+      "name": "Split URLs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": { "response": { "response": { "responseFormat": "text" } } }
+      },
+      "id": "http-fetch",
+      "name": "Fetch URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-api-key", "value": "={{ $credentials.anthropicApi.apiKey }}" },
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-20250514\",\n  \"max_tokens\": 512,\n  \"system\": \"Extract a single JSON object: {title, summary_50w, topics:[3]}. Return ONLY the JSON, no prose.\",\n  \"messages\": [{\"role\":\"user\",\"content\": {{ JSON.stringify($json.data.substring(0, 12000)) }} }]\n}",
+        "options": {}
+      },
+      "id": "claude-extract",
+      "name": "Claude: Extract Fields",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $input.first().json.content[0].text;\nconst url = $('Fetch URL').item.json.url || $('Split URLs').first().json.url;\nconst extracted = JSON.parse(text);\nreturn [{ json: { url, scraped_at: new Date().toISOString(), ...extracted } }];"
+      },
+      "id": "parse-json",
+      "name": "Parse Claude JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": { "__rl": true, "value": "REPLACE_GOOGLE_SHEET_ID", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Scrapes", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": ["url"],
+          "value": {
+            "url": "={{ $json.url }}",
+            "scraped_at": "={{ $json.scraped_at }}",
+            "title": "={{ $json.title }}",
+            "summary": "={{ $json.summary_50w }}",
+            "topics": "={{ $json.topics.join(', ') }}"
+          }
+        }
+      },
+      "id": "sheets-upsert",
+      "name": "Sheets: Upsert (dedup on url)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [1560, 300],
+      "credentials": { "googleSheetsOAuth2Api": { "id": "REPLACE", "name": "Google Sheets" } }
+    }
+  ],
+  "connections": {
+    "Daily 9am": { "main": [[{ "node": "URL List (edit me)", "type": "main", "index": 0 }]] },
+    "URL List (edit me)": { "main": [[{ "node": "Split URLs", "type": "main", "index": 0 }]] },
+    "Split URLs": { "main": [[{ "node": "Fetch URL", "type": "main", "index": 0 }]] },
+    "Fetch URL": { "main": [[{ "node": "Claude: Extract Fields", "type": "main", "index": 0 }]] },
+    "Claude: Extract Fields": { "main": [[{ "node": "Parse Claude JSON", "type": "main", "index": 0 }]] },
+    "Parse Claude JSON": { "main": [[{ "node": "Sheets: Upsert (dedup on url)", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "meta": { "templateCredsSetupCompleted": false }
+}
